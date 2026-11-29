@@ -1,13 +1,13 @@
 """FILE: vidbyte/agents/claude_code/agent.py
 
-PURPOSE: Defines ClaudeCodeHarnessAgent, an agent object that is one Claude Code conversation on the user's machine: its first arun starts a session in Claude Code's print mode (--session-id with a fresh UUID), every later arun resumes that session (--resume), and each run returns a ClaudeCodeRunResult with the structured output, the final text, the session id, this run's token usage and cost as Claude Code reported them, and the model that answered.
+PURPOSE: Defines ClaudeCodeHarnessAgent, an agent object that is one Claude Code conversation on the user's machine: its first arun starts a session in Claude Code's print mode (--session-id with a fresh UUID), every later arun resumes that session (--resume) unless persist_session is False, in which case every run starts a new unsaved session (--no-session-persistence), and each run returns a ClaudeCodeRunResult with the structured output, the final text, the session id, this run's token usage and cost as Claude Code reported them, and the model that answered.
 ROLE IN CODEBASE: The public facade of vidbyte.agents.claude_code, re-exported from vidbyte.agents and the root vidbyte package. vidbyte-cli's `agents suggest` runs every generator and critic turn of an Anthropic user through it (the bring-your-own-key path), as it runs Codex turns through CodexHarnessAgent. It coordinates ClaudeCodeLauncher, ClaudeCodeWorkspace, ClaudeCodeCommand, CliRunner (vidbyte/lib/process) and ClaudeCodeWire, and builds one ClaudeCodeFailures per run.
 ARCHITECTURE NOTE: The user's own `claude` runs every model turn under the user's own login or API key, so Anthropic bills the user; this SDK only starts the process. Each run is one process: prompt and images go in on stdin as one stream-json message, the instructions through a private --system-prompt-file, and the process inherits the caller's environment minus the variables a parent Claude Code session sets (CLAUDE_CODE_PARENT_SESSION_VARIABLES). One semaphore per agent serializes runs, because the session id and the running cost total are written after the process exits (the SDK bans asyncio.Lock).
 COMMON MODIFICATION PATTERNS: A new per-run step goes into arun() with its narration, calling one helper class; keep arun the only place that orders the steps. A new setting reaches the command line through ClaudeCodeCommandRequest and ClaudeCodeCommand.argv.
 WHAT NOT TO DO IN THIS FILE: 1. Do not change os.environ; removals go through CliInvocation.env_remove. 2. Do not set session_id before a run succeeds: a failed first run starts a fresh session next time. 3. Do not run Claude Code with --bare, which ignores the Claude login. 4. Do not swallow cancellation; CliRunner stops the process tree and the instructions file is still removed.
-KNOWN EDGE CASES: A run cancelled or failed after launch leaves session_id unchanged. close() forgets the session when it removes the agent's own temporary folder, because Claude Code finds a session only from its folder. An agent built with a saved session_id has no cost baseline, so its first run's cost_usd is None only when Claude Code also omits the per-run cost.
+KNOWN EDGE CASES: A run cancelled or failed after launch leaves session_id unchanged. close() forgets the session when it removes the agent's own temporary folder, because Claude Code finds a session only from its folder. An agent built with a saved session_id has no cost baseline, so its first run's cost_usd is None only when Claude Code also omits the per-run cost. With persist_session False the agent never keeps a session id or a cost total, so session_id stays None and each run's cost baseline is zero.
 RELATED DOCS: docs/design/claude-code-harness-agent.md; vidbyte/agents/claude_code/README.md
-TESTS: tests/features/claude_code_agent/test_claude_code_agent.py, tests/features/claude_code_agent/test_claude_code_failures.py, tests/features/claude_code_agent/test_claude_code_live.py
+TESTS: tests/features/claude_code_agent/test_claude_code_agent.py, tests/features/claude_code_agent/test_claude_code_failures.py, tests/features/claude_code_agent/test_claude_code_persist_session.py, tests/features/claude_code_agent/test_claude_code_live.py
 """
 
 from __future__ import annotations
@@ -45,12 +45,13 @@ from vidbyte.lib.process import CliRunner
 
 
 class ClaudeCodeHarnessAgent:
-    """One Claude Code conversation: the first arun starts it, every later arun continues it."""
+    """One Claude Code conversation: the first arun starts it, every later arun continues it (with persist_session False, every arun starts a new unsaved one)."""
 
     def __init__(self, settings: ClaudeCodeHarnessAgentSettings) -> None:
         self.settings: ClaudeCodeHarnessAgentSettings = RecordFieldConverter.require_instance(settings, "settings", ClaudeCodeHarnessAgentSettings)
         # The session this agent continues; None until its first run succeeds,
-        # unless the settings name a saved session to resume.
+        # unless the settings name a saved session to resume, and always None
+        # when persist_session is False.
         self.session_id: str | None = self.settings.session_id
         # Claude Code's running cost total for the session, the baseline of the
         # next run's cost when Claude Code omits its per-run cost. A new session
@@ -84,7 +85,8 @@ class ClaudeCodeHarnessAgent:
             # Find the user's claude executable.
             launcher = ClaudeCodeLauncher.resolve(self.settings.claude_bin, failures)
 
-            # Continue this agent's session, or start one under a new id.
+            # Continue this agent's session, or start one under a new id; an
+            # unsaved agent never keeps an id, so it always starts a new one.
             resume = self.session_id is not None
             session_id = self.session_id or str(uuid.uuid4())
 
@@ -103,6 +105,7 @@ class ClaudeCodeHarnessAgent:
                         output_schema_json=self.settings.output_schema_json,
                         session_id=session_id,
                         resume=resume,
+                        persist_session=self.settings.persist_session,
                     )
                 )
                 # Windows cannot start a command line past its length limit.
@@ -141,9 +144,11 @@ class ClaudeCodeHarnessAgent:
                 failures,
             )
 
-            # Keep the session, and its running cost total, for the next run.
-            self.session_id = result.session_id
-            self._session_cost_usd = result.session_cost_usd
+            # Keep the session, and its running cost total, for the next run;
+            # an unsaved session left no transcript, so nothing is kept to resume.
+            if self.settings.persist_session:
+                self.session_id = result.session_id
+                self._session_cost_usd = result.session_cost_usd
             return result
 
     def run(self, request: ClaudeCodeRunInput | str) -> ClaudeCodeRunResult:

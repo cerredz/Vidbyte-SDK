@@ -4,7 +4,7 @@ PURPOSE: A stand-in for Claude Code's `claude` executable in print mode, so Clau
 ROLE IN CODEBASE: Started by the `claude` stand-in conftest.py builds (claude.exe through pip's console-script launcher on Windows, a script on POSIX) on a PATH that holds only the test's bin folder. Its state folder comes from FAKE_CLAUDE_HOME, which the stand-in sets before running this file.
 ARCHITECTURE NOTE: Standard library only, one file, no import of vidbyte, so it behaves like an outside program. Each run appends one JSON record to <home>/log.jsonl: argv, cwd, the files in cwd, the stdin message, the instructions file text and folder, which watched environment variables it saw, and its pid. The scenario is <home>/scenario.json, a list consumed one entry per run (the last entry repeats), so a test can script a first and a second run differently.
 COMMON MODIFICATION PATTERNS: A new Claude Code behavior is one more `mode` in run_scenario, shaped from a real observation; record the observation in the design doc first.
-KNOWN EDGE CASES: The sleep mode writes its log record before sleeping, so a timeout test can read the pid of the process it expects to be stopped. Costs follow Claude Code's observed rules: total_cost_usd and modelUsage are cumulative over the session, model_usage_since_last_result is this run alone, and usage is this run alone.
+KNOWN EDGE CASES: With --no-session-persistence the run writes no session file, exactly as Claude Code 2.1.327 saved no transcript in the live canary (docs/design/release-0-4-4.md), so a later --resume of that id fails. The sleep mode writes its log record before sleeping, so a timeout test can read the pid of the process it expects to be stopped. Costs follow Claude Code's observed rules: total_cost_usd and modelUsage are cumulative over the session, model_usage_since_last_result is this run alone, and usage is this run alone.
 RELATED DOCS: tests/features/claude_code_agent/FEATURE.md
 TESTS: Used by every test in tests/features/claude_code_agent/ except test_claude_code_live.py.
 """
@@ -33,7 +33,7 @@ WATCHED_VARIABLES = (
 )
 DEFAULT_MODEL = "claude-fake-default"
 RUN_COST = 0.00025
-SWITCHES = {"--print", "--verbose", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands"}
+SWITCHES = {"--print", "--verbose", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"}
 
 
 def parse_argv(argv: list[str]) -> dict[str, object]:
@@ -153,7 +153,10 @@ def run_scenario(home: Path, options: dict[str, object], scenario: dict[str, obj
     output_tokens = int(scenario.get("output_tokens", 53))
     state["total_cost"] += run_cost
     state["output_tokens"] += output_tokens
-    store.write_text(json.dumps(state), encoding="utf-8")
+    # --no-session-persistence saves nothing, as the live canary showed: a
+    # later --resume of this id is "No conversation found".
+    if "--no-session-persistence" not in options:
+        store.write_text(json.dumps(state), encoding="utf-8")
 
     structured = scenario.get("structured")
     if structured is None and "--json-schema" in options and mode != "no_structured_output":

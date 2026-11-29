@@ -1,13 +1,13 @@
 """FILE: vidbyte/agents/claude_code/command.py
 
-PURPOSE: Defines ClaudeCodeCommand, which turns one run into what `claude` receives: the argv (print mode, stream-json in and out, the isolation flags, the private instructions file, the tools, model, effort, schema and session flags), the single stream-json user message written to stdin (the images, then the prompt text), the media types Claude Code cannot take, and the length of the command line as Windows counts it.
+PURPOSE: Defines ClaudeCodeCommand, which turns one run into what `claude` receives: the argv (print mode, stream-json in and out, the isolation flags, the private instructions file, the tools, model, effort and schema, the no-save switch when persist_session is False, and the session flag), the single stream-json user message written to stdin (the images, then the prompt text), the media types Claude Code cannot take, and the length of the command line as Windows counts it.
 ROLE IN CODEBASE: Called by ClaudeCodeHarnessAgent.arun (agent.py), which passes the argv and stdin to CliRunner (vidbyte/lib/process/runner.py) and refuses a run whose input or command line Claude Code cannot take. Options are built by the canonical CliArgv (vidbyte/lib/process/argv.py) in the joined style.
 ARCHITECTURE NOTE: Pure and synchronous: no I/O and no environment reads. Every option is one --flag=value element, so a model name or schema text can never be read as another flag, and no element is empty (CliInvocation refuses empty elements; commander reads --tools= exactly as --tools ""). The isolation flags are always sent, whatever the settings: --safe-mode and --setting-sources= load none of the user's hooks, plugins, CLAUDE.md files, auto-memory or settings; --strict-mcp-config loads no MCP server; --disable-slash-commands loads no skill or command (docs/design/claude-code-harness-agent.md section 4.5 records the live check).
 COMMON MODIFICATION PATTERNS: A new Claude Code option is a ClaudeCodeFlag member, a ClaudeCodeHarnessAgentSettings field, a ClaudeCodeCommandRequest field and one CliOption appended in argv(). Keep the session flag last.
 WHAT NOT TO DO IN THIS FILE: 1. Do not put the prompt or the instructions on argv; they go through stdin and the instructions file. 2. Do not drop an isolation flag when tools are allowed; tools never need the user's hooks or settings. 3. Do not pass --bare: it ignores the Claude login (section 4.4).
 KNOWN EDGE CASES: With no allowed tools --tools= disables every built-in tool and --allowed-tools is not sent; --json-schema still works, through the StructuredOutput tool Claude Code adds. With tools, --allowed-tools names the same tools so they run without a permission prompt nobody could answer in print mode. The stdin message is one line of JSON ended by a newline; CliRunner closes the pipe after it, which ends the run's input.
 RELATED DOCS: docs/design/claude-code-harness-agent.md sections 6.2 and 6.3; vidbyte/agents/claude_code/README.md
-TESTS: tests/features/claude_code_agent/test_claude_code_agent.py
+TESTS: tests/features/claude_code_agent/test_claude_code_agent.py, tests/features/claude_code_agent/test_claude_code_persist_session.py
 """
 
 from __future__ import annotations
@@ -85,6 +85,10 @@ class ClaudeCodeCommand:
             options.append(CliOption(ClaudeCodeFlag.EFFORT, request.effort.value))
         if request.output_schema_json is not None:
             options.append(CliOption(ClaudeCodeFlag.JSON_SCHEMA, request.output_schema_json))
+
+        # An unsaved run tells Claude Code to write no transcript of it.
+        if not request.persist_session:
+            options.append(CliOption(ClaudeCodeFlag.NO_SESSION_PERSISTENCE))
 
         # The session goes last: a new id the SDK minted, or the id to resume.
         session_flag = ClaudeCodeFlag.RESUME if request.resume else ClaudeCodeFlag.SESSION_ID

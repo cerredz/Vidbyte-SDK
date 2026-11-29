@@ -55,7 +55,7 @@ class VersionResolver:
         try:
             return metadata.version("vidbyte-sdk")
         except metadata.PackageNotFoundError:
-            return "0.4.3"
+            return "0.4.4"
 
 
 class VidbyteCli:

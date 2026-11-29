@@ -118,7 +118,7 @@ class ClaudeCodeRunResult:
 
 @dataclass(frozen=True, slots=True)
 class ClaudeCodeCommandRequest:
-    """What one `claude` command line is built from: the launcher, the private instructions file, the tool, model, effort and schema choices, and the session to start or resume."""
+    """What one `claude` command line is built from: the launcher, the private instructions file, the tool, model, effort and schema choices, the session to start or resume, and whether Claude Code saves it."""
 
     launcher: tuple[str, ...]
     instructions_file: Path
@@ -128,6 +128,9 @@ class ClaudeCodeCommandRequest:
     output_schema_json: str | None = field(repr=False)
     session_id: str
     resume: bool
+    # No default: the one internal caller must say whether this run is saved,
+    # so a new caller cannot leave a hidden run saved by omission.
+    persist_session: bool
 
     def __post_init__(self) -> None:
         RecordFieldValidator.require_argv(self.launcher, "ClaudeCodeCommandRequest.launcher")
@@ -139,6 +142,7 @@ class ClaudeCodeCommandRequest:
         RecordFieldValidator.require_optional_text(self.output_schema_json, "ClaudeCodeCommandRequest.output_schema_json", one_line=True)
         RecordFieldValidator.require_text(self.session_id, "ClaudeCodeCommandRequest.session_id", pattern=CLAUDE_CODE_SESSION_ID_PATTERN)
         RecordFieldValidator.require_bool(self.resume, "ClaudeCodeCommandRequest.resume")
+        RecordFieldValidator.require_bool(self.persist_session, "ClaudeCodeCommandRequest.persist_session")
 
 
 @dataclass(frozen=True, slots=True)

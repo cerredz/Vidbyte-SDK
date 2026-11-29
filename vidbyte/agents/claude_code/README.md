@@ -2,7 +2,7 @@
 
 ## Folder Description / Intent
 
-This folder holds `ClaudeCodeHarnessAgent`, an agent object that **is one Claude Code conversation** on the user's own machine. Its first `arun` starts a Claude Code session in print mode, and every later `arun` on the same object resumes that session, so the object is the thread. Each turn runs the user's own `claude` executable under the user's own Claude login or API key, so **Anthropic bills the user's account directly**; the SDK only starts the process and reads its answer.
+This folder holds `ClaudeCodeHarnessAgent`, an agent object that **is one Claude Code conversation** on the user's own machine. Its first `arun` starts a Claude Code session in print mode, and every later `arun` on the same object resumes that session, so the object is the thread. With `persist_session=False` Claude Code saves nothing, so every `arun` starts a new session instead. Each turn runs the user's own `claude` executable under the user's own Claude login or API key, so **Anthropic bills the user's account directly**; the SDK only starts the process and reads its answer.
 
 It is the Anthropic twin of [`CodexHarnessAgent`](../codex/README.md) for bring-your-own-key callers. vidbyte-cli's `agents suggest` runs every generator and critic turn of an Anthropic user through it, and the CLI's runtimes can reuse it. The surface is deliberately smaller than Codex's: typed record in (`ClaudeCodeRunInput`), typed record out (`ClaudeCodeRunResult`), one closed failure vocabulary (`ClaudeCodeFailureKind`). The public names and fields are pinned by the cross-repo suggest-BYOK contract; optional fields may be added, names are never changed.
 
@@ -70,17 +70,18 @@ asyncio.run(main())
 | `claude_bin` | `None` | Path to the `claude` executable; `None` looks up `claude` in the `PATH` folders (never the current folder). |
 | `timeout_seconds` | `600.0` | The time bound of one run; past it the whole process tree is stopped. |
 | `session_id` | `None` | Optional addition: resume a saved session. Requires `workspace`, because Claude Code finds a session only from the folder it ran in. |
+| `persist_session` | `True` | `False` sends `--no-session-persistence`: Claude Code writes no transcript of the run. Such an agent keeps no session id, so every run starts a new session, and `session_id` cannot be set with it. |
 
 ## What every run does
 
 1. Refuses an attachment Claude Code cannot take (`UNSUPPORTED_INPUT`) and a missing `claude` (`NOT_INSTALLED`) before anything starts.
-2. Starts `claude --print --input-format=stream-json --output-format=stream-json --verbose --safe-mode --setting-sources= --strict-mcp-config --disable-slash-commands --system-prompt-file=<private file> --tools=<...> [--allowed-tools=...] [--model=...] [--effort=...] [--json-schema=...] --session-id=<new uuid4> | --resume=<id>` in the workspace.
+2. Starts `claude --print --input-format=stream-json --output-format=stream-json --verbose --safe-mode --setting-sources= --strict-mcp-config --disable-slash-commands --system-prompt-file=<private file> --tools=<...> [--allowed-tools=...] [--model=...] [--effort=...] [--json-schema=...] [--no-session-persistence] --session-id=<new uuid4> | --resume=<id>` in the workspace.
 3. Writes one stream-json user message to stdin (each image as a base64 block, then the prompt) and closes it.
 4. Reads the stream-json events: the `init` event (the run is refused if it shows a tool or MCP server the settings did not allow) and the final `result` event.
 
 **Isolation.** `--safe-mode` and `--setting-sources=` load none of the user's hooks, plugins, CLAUDE.md files, auto-memory or settings; `--strict-mcp-config` loads no MCP server; `--disable-slash-commands` loads no skill or command. `--bare` is not used: it ignores the Claude login. The child inherits the caller's environment (the user's own key and `CLAUDE_CONFIG_DIR` keep working) minus the variables a parent Claude Code session sets for its children (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_MESSAGING_*`, `CLAUDE_EFFORT`, ...), because the CLI is often run from inside a Claude Code session.
 
-**Disk.** The instructions file lives in its own private temporary folder and is removed after every run, including on cancellation. The workspace is left as the caller gave it. Claude Code itself keeps the conversation transcript under `~/.claude/projects/<folder key>/`.
+**Disk.** The instructions file lives in its own private temporary folder and is removed after every run, including on cancellation. The workspace is left as the caller gave it. Claude Code itself keeps the conversation transcript under `~/.claude/projects/<folder key>/`, unless `persist_session` is `False`, in which case it writes none (the opt-in live test, last passed on Claude Code 2.1.332: no file named for the run's session id and no copy of a canary word from the prompt in any file under any Claude config folder).
 
 ## Reading the result (`ClaudeCodeRunResult`)
 
@@ -88,7 +89,7 @@ asyncio.run(main())
 |---|---|
 | `output` | The structured output dict when `output_schema` is set, else `None`. |
 | `text` | Claude Code's final text (with a schema, the same object as JSON text). |
-| `session_id` | The session; equals `agent.session_id` after the first success. |
+| `session_id` | The session; equals `agent.session_id` after the first success, except with `persist_session=False`, where `agent.session_id` stays `None` and this id names an unsaved session that cannot be resumed. |
 | `usage` | `ClaudeCodeUsage(input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens)` for **this run alone**. |
 | `cost_usd` | Claude Code's own reported cost of **this run alone** (informational: the user's account pays it). `None` only when an agent resumed a saved session and Claude Code omitted its per-run cost. |
 | `model` | The model that wrote most of this run's output. |

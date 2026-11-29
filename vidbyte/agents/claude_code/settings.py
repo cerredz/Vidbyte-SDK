@@ -1,12 +1,12 @@
 """FILE: vidbyte/agents/claude_code/settings.py
 
-PURPOSE: Defines ClaudeCodeHarnessAgentSettings, the whole configuration of one ClaudeCodeHarnessAgent: its name, its instructions (the system prompt), the model, the structured-output schema, the effort level, the built-in tools it may use, its working folder, the claude executable, the time bound of one run and an optional saved session to resume.
+PURPOSE: Defines ClaudeCodeHarnessAgentSettings, the whole configuration of one ClaudeCodeHarnessAgent: its name, its instructions (the system prompt), the model, the structured-output schema, the effort level, the built-in tools it may use, its working folder, the claude executable, the time bound of one run, an optional saved session to resume, and whether Claude Code saves the conversation (persist_session).
 ROLE IN CODEBASE: Taken by ClaudeCodeHarnessAgent (agent.py) and read by ClaudeCodeCommand, ClaudeCodeLauncher and ClaudeCodeWorkspace. Re-exported from vidbyte.agents.claude_code, vidbyte.agents and the root vidbyte package. An agent settings object lives in the agent's own settings.py (AGENTS.md placement exception 1); its records live in vidbyte/lib/dataclasses/claude_code.py.
 ARCHITECTURE NOTE: Frozen, slotted and validated in __post_init__ through the shared RecordFieldValidator and RecordFieldConverter, so a bad value raises ConfigurationError at construction and never after a process started. Strings are accepted where the contract shows them (effort as "high", paths as text) and stored converted (ClaudeCodeEffort, a resolved Path). The output schema is copied through JSON, so a later change to the caller's dict cannot change the agent.
 COMMON MODIFICATION PATTERNS: A new Claude Code option is a field with a default appended at the end (the contract pins the existing names), its check here, its ClaudeCodeFlag member and its CliOption in ClaudeCodeCommand.argv.
-KNOWN EDGE CASES: model None leaves Claude Code's built-in default for the account (the user's own default model setting is not read, because the run loads no user settings). output_schema must be an object schema, because Claude Code returns structured output through a tool whose input is an object. session_id resumes a saved conversation, which Claude Code finds only from the folder it ran in, so it requires workspace. A claude_bin without a folder part is looked up on PATH like the default.
+KNOWN EDGE CASES: model None leaves Claude Code's built-in default for the account (the user's own default model setting is not read, because the run loads no user settings). output_schema must be an object schema, because Claude Code returns structured output through a tool whose input is an object. session_id resumes a saved conversation, which Claude Code finds only from the folder it ran in, so it requires workspace. A claude_bin without a folder part is looked up on PATH like the default. persist_session False sends --no-session-persistence, so Claude Code writes no transcript; such an agent cannot resume and cannot take session_id.
 RELATED DOCS: docs/design/claude-code-harness-agent.md; vidbyte/agents/claude_code/README.md
-TESTS: tests/features/claude_code_agent/test_claude_code_records.py
+TESTS: tests/features/claude_code_agent/test_claude_code_records.py, tests/features/claude_code_agent/test_claude_code_persist_session.py
 """
 
 from __future__ import annotations
@@ -53,6 +53,7 @@ class ClaudeCodeHarnessAgentSettings:
     claude_bin: Path | None = None
     timeout_seconds: float = CLAUDE_CODE_DEFAULT_TIMEOUT_SECONDS
     session_id: str | None = None
+    persist_session: bool = True
 
     def __post_init__(self) -> None:
         RecordFieldValidator.require_text(self.name, "ClaudeCodeHarnessAgentSettings.name", max_chars=CLAUDE_CODE_NAME_MAX_CHARS, one_line=True)
@@ -75,6 +76,13 @@ class ClaudeCodeHarnessAgentSettings:
         # folder would make every resume fail with "No conversation found".
         if self.session_id is not None and self.workspace is None:
             raise ConfigurationError("ClaudeCodeHarnessAgentSettings.session_id needs workspace set to the folder that session ran in, because Claude Code finds a session only from its own working folder.", details={"field": "ClaudeCodeHarnessAgentSettings.workspace"})
+        RecordFieldValidator.require_bool(self.persist_session, "ClaudeCodeHarnessAgentSettings.persist_session")
+        # @intent an-unsaved-conversation-cannot-be-resumed
+        # With persist_session False, Claude Code writes no transcript, so a
+        # saved session id to resume contradicts the setting; refusing it here
+        # beats a run that fails later with "No conversation found".
+        if self.session_id is not None and not self.persist_session:
+            raise ConfigurationError("ClaudeCodeHarnessAgentSettings.session_id cannot be set when persist_session is False, because Claude Code saves no transcript to resume; drop session_id or set persist_session to True.", details={"field": "ClaudeCodeHarnessAgentSettings.session_id"})
 
     @staticmethod
     def _schema_copy(schema: Any) -> Mapping[str, Any] | None:
