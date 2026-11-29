@@ -53,6 +53,7 @@ class ClaudeCodeFlag(StrEnum):
     MODEL = "--model"
     EFFORT = "--effort"
     JSON_SCHEMA = "--json-schema"
+    NO_SESSION_PERSISTENCE = "--no-session-persistence"
     SESSION_ID = "--session-id"
     RESUME = "--resume"
 

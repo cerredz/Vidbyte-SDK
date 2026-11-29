@@ -200,6 +200,19 @@ codeword), and a per-run cost below the session total on the resumed turn. The s
 Code saved for that run has no hook entries. Its saved API request bodies contain neither a distinctive
 word from the user's `~/.claude/CLAUDE.md` nor the user's hook commands, so neither reached the model.
 
+### 4.11 Runs that save no transcript (`--no-session-persistence`, vidbyte-sdk 0.4.4)
+
+`persist_session=False` adds the bare switch `--no-session-persistence` before the session flag. The opt-in
+live test `test_live_non_persisted_turn_leaves_no_transcript` passed on Claude Code 2.1.332 (2026-11-29,
+`haiku`, `ANTHROPIC_API_KEY` removed). A persisted control turn first proved both searches work: its
+`projects/<folder key>/<session id>.jsonl` was found, and so was a canary word from its prompt. Then two
+unsaved turns on one agent, each prompt carrying a second canary word, showed: Claude Code accepted
+`--session-id` together with the switch and answered on that id (the wire's session check passed); each
+turn got a new id and neither resumed; no file named for either id exists under the `projects/` folder of
+any `~/.claude*` folder; and no file changed under any `~/.claude*` folder or file during the turns holds
+the canary. The agent's own workspace stayed empty. An earlier hand canary on 2.1.327 had shown the same for
+`claude -p --no-session-persistence`.
+
 ---
 
 ## 5. High-Level Design
@@ -238,6 +251,8 @@ ClaudeCodeHarnessAgentSettings(
     claude_bin: str | Path | None = None,   # None -> `claude` on PATH
     timeout_seconds: float = 600.0,
     session_id: str | None = None,          # OPTIONAL ADDITION: resume a saved session (needs workspace)
+    persist_session: bool = True,           # OPTIONAL ADDITION (0.4.4): False -> --no-session-persistence,
+                                            # no session id kept, session_id refused (section 4.11)
 )
 ClaudeCodeImage(media_type: str, data_base64: str)
 ClaudeCodeRunInput(prompt: str, images: tuple[ClaudeCodeImage, ...] = ())
@@ -275,8 +290,8 @@ argv element is empty (`CliInvocation` refuses empty elements; commander parses 
 `--safe-mode`, `--setting-sources=`, `--strict-mcp-config`, `--disable-slash-commands`,
 `--system-prompt-file=<private temp file>`, `--tools=<names or empty>`, `--allowed-tools=<names>` (only
 when names are given, so the named tools run without a permission prompt nobody can answer),
-`--model=`, `--effort=`, `--json-schema=<compact JSON>`, then `--session-id=<new uuid4>` or
-`--resume=<id>`.
+`--model=`, `--effort=`, `--json-schema=<compact JSON>`, `--no-session-persistence` (only when
+`persist_session` is False), then `--session-id=<new uuid4>` or `--resume=<id>`.
 
 ### 6.3 Standard input
 
@@ -377,4 +392,5 @@ only when `VIDBYTE_LIVE_CLAUDE_CODE=1`.
 ## 10. Rollout
 
 Ships in vidbyte-sdk 0.4.2 (the release pull request bumps the version). vidbyte-cli 0.3.4 imports the
-names from the root `vidbyte` package lazily and fails free on an older SDK.
+names from the root `vidbyte` package lazily and fails free on an older SDK. `persist_session` ships in
+vidbyte-sdk 0.4.4 (`docs/design/release-0-4-4.md`).

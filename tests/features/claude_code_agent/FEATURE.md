@@ -47,7 +47,7 @@ None yet (created 2026-10-30).
 
 ## Test Suite Map
 
-`test_claude_code_agent.py` (success paths), `test_claude_code_failures.py` (every failure kind, timeout, cancellation, scrubbing), `test_claude_code_records.py` (validation), `test_claude_code_surface.py` (public surface and contract file), `test_claude_code_live.py` (opt-in live).
+`test_claude_code_agent.py` (success paths), `test_claude_code_failures.py` (every failure kind, timeout, cancellation, scrubbing), `test_claude_code_records.py` (validation), `test_claude_code_persist_session.py` (session saving off), `test_claude_code_surface.py` (public surface and contract file), `test_claude_code_live.py` (opt-in live).
 
 ## Omitted Testing Strategies
 
